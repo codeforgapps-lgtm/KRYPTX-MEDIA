@@ -50,7 +50,6 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -331,10 +330,10 @@ fun DownloadHomeTab(
             isFetching = true
             scope.launch {
                 try {
-                    val info = withContext(Dispatchers.IO) { DownloadEngineService.fetchFormats(clean) }
+                    val info = withContext(Dispatchers.IO) { DownloadEngineService.fetchFormats(context, clean) }
                     fetchedInfo = info
                 } catch (e: Throwable) {
-                    fetchError = e.message?.take(120) ?: "Link fetch failed"
+                    fetchError = e.message?.take(160) ?: "Link fetch failed"
                 } finally {
                     isFetching = false
                 }
@@ -357,10 +356,10 @@ fun DownloadHomeTab(
         isFetching = true
         scope.launch {
             try {
-                val info = withContext(Dispatchers.IO) { DownloadEngineService.fetchFormats(clean) }
+                val info = withContext(Dispatchers.IO) { DownloadEngineService.fetchFormats(context, clean) }
                 fetchedInfo = info
             } catch (e: Throwable) {
-                fetchError = e.message?.take(140) ?: "Formats fetch nahi ho paaye"
+                fetchError = e.message?.take(160) ?: "Formats fetch nahi ho paaye"
             } finally {
                 isFetching = false
             }
@@ -388,7 +387,6 @@ fun DownloadHomeTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -415,7 +413,6 @@ fun DownloadHomeTab(
             }
         }
 
-        // Main URL Input Card
         GlassNeonCard(
             modifier = Modifier.fillMaxWidth(),
             glowColor = CyanNeon,
@@ -500,7 +497,6 @@ fun DownloadHomeTab(
             }
         }
 
-        // Colourful Supported Platforms Chips
         val platforms = listOf(
             Triple("YouTube", Color(0xFFFF2D2D), "https://youtube.com"),
             Triple("Instagram", Color(0xFFE1306C), "https://instagram.com"),
@@ -537,7 +533,6 @@ fun DownloadHomeTab(
             }
         }
 
-        // Real-Time Active Download Card
         activeDownload?.let { dl ->
             GlassNeonCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -588,7 +583,6 @@ fun DownloadHomeTab(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Progress bar
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -664,7 +658,6 @@ fun DownloadHomeTab(
             }
         }
 
-        // Engine Status Bar
         GlassNeonCard(
             modifier = Modifier.fillMaxWidth(),
             borderColors = listOf(if (engineReady) MintGlow.copy(alpha = 0.6f) else AmberNeon, CardBorder),
@@ -686,7 +679,6 @@ fun DownloadHomeTab(
         }
     }
 
-    // Real-Time Format & Quality Sheet (4K Video + Music)
     fetchedInfo?.let { info ->
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -718,7 +710,6 @@ fun DownloadHomeTab(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Video / Music Toggle Pills
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -781,6 +772,7 @@ fun DownloadHomeTab(
                                         putExtra(DownloadEngineService.EXTRA_FORMAT_ARG, opt.formatArg)
                                         putExtra(DownloadEngineService.EXTRA_MERGE_EXT, opt.ext)
                                         putExtra(DownloadEngineService.EXTRA_IS_AUDIO, opt.isAudio)
+                                        putExtra(DownloadEngineService.EXTRA_CLIENT_ARG, info.clientArg)
                                     }
                                     ContextCompat.startForegroundService(context, startIntent)
                                 }
@@ -904,6 +896,8 @@ fun SettingsTabScreen() {
     val engineStatus by DownloadBus.engineStatus.collectAsState()
     val aria2cReady by DownloadBus.aria2cReady.collectAsState()
     var updating by remember { mutableStateOf(false) }
+    var showSignInDialog by remember { mutableStateOf(false) }
+    var cookiesSaved by remember { mutableStateOf(YoutubeCookieHelper.hasCookies(context)) }
 
     Column(
         modifier = Modifier
@@ -916,6 +910,62 @@ fun SettingsTabScreen() {
             KryptxLogoBox(size = 40.dp)
             Spacer(modifier = Modifier.width(12.dp))
             Text("SETTINGS", color = TextWhite, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.8.sp)
+        }
+
+        Text("YOUTUBE SIGN-IN (FIX BOT ERROR)", color = CyanNeon, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+        GlassNeonCard(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = if (cookiesSaved) "Status: Connected (Cookies Active)" else "Status: Not Signed In",
+                color = if (cookiesSaved) MintGlow else AmberNeon,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Agar YouTube 'Please sign in' bole toh yahan login karke SAVE daba do.",
+                color = TextSub,
+                fontSize = 11.sp
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                SmallActionBtn("YOUTUBE SIGN-IN", CyanNeon, Modifier.weight(1f)) {
+                    showSignInDialog = true
+                }
+                if (cookiesSaved) {
+                    SmallActionBtn("CLEAR", RedAlert, Modifier.width(86.dp)) {
+                        YoutubeCookieHelper.clearCookies(context)
+                        cookiesSaved = false
+                        Toast.makeText(context, "Cookies cleared", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        }
+
+        Text("YT-DLP UPDATES", color = CyanNeon, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
+        GlassNeonCard(modifier = Modifier.fillMaxWidth()) {
+            Text(engineStatus, color = MintGlow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(modifier = Modifier.height(12.dp))
+            NeonGradientButton(
+                text = if (updating) "UPDATING NIGHTLY..." else "UPDATE YT-DLP (NIGHTLY)",
+                enabled = !updating,
+                onClick = {
+                    updating = true
+                    scope.launch {
+                        val msg = withContext(Dispatchers.IO) {
+                            try {
+                                val status = YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.NIGHTLY)
+                                val ver = YoutubeDL.getInstance().version(context) ?: "Latest"
+                                DownloadBus.engineStatus.value = "yt-dlp $ver • Nightly"
+                                "Updated: $status ($ver)"
+                            } catch (e: Throwable) {
+                                "Update failed: ${e.message ?: "Error"}"
+                            }
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                        updating = false
+                    }
+                }
+            )
         }
 
         Text("SPEED & ENGINE", color = CyanNeon, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
@@ -952,33 +1002,6 @@ fun SettingsTabScreen() {
             }
         }
 
-        Text("YT-DLP UPDATES", color = CyanNeon, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.2.sp)
-        GlassNeonCard(modifier = Modifier.fillMaxWidth()) {
-            Text(engineStatus, color = MintGlow, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(modifier = Modifier.height(12.dp))
-            NeonGradientButton(
-                text = if (updating) "UPDATING ENGINE..." else "UPDATE YT-DLP NOW",
-                enabled = !updating,
-                onClick = {
-                    updating = true
-                    scope.launch {
-                        val msg = withContext(Dispatchers.IO) {
-                            try {
-                                val status = YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
-                                val ver = YoutubeDL.getInstance().version(context) ?: "Latest"
-                                DownloadBus.engineStatus.value = "yt-dlp $ver • Updated"
-                                "Update: $status ($ver)"
-                            } catch (e: Throwable) {
-                                "Update failed: ${e.message ?: "Error"}"
-                            }
-                        }
-                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                        updating = false
-                    }
-                }
-            )
-        }
-
         GlassNeonCard(modifier = Modifier.fillMaxWidth()) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -995,6 +1018,21 @@ fun SettingsTabScreen() {
             Spacer(modifier = Modifier.height(10.dp))
             Text("Saved Folder: Downloads/KRYPTX (plus in-app Player library)", color = TextSub, fontSize = 11.sp)
         }
+    }
+
+    if (showSignInDialog) {
+        YoutubeSignInDialog(
+            onSaved = { count ->
+                showSignInDialog = false
+                cookiesSaved = YoutubeCookieHelper.hasCookies(context)
+                Toast.makeText(
+                    context,
+                    if (count > 0) "Saved $count YouTube cookies!" else "No cookies found, pehle login karo",
+                    Toast.LENGTH_LONG
+                ).show()
+            },
+            onDismiss = { showSignInDialog = false }
+        )
     }
 }
 

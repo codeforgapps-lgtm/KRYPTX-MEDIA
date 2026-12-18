@@ -30,7 +30,8 @@ data class FetchedVideoInfo(
     val durationSec: Long,
     val uploader: String,
     val videoFormats: List<FormatOption>,
-    val audioFormats: List<FormatOption>
+    val audioFormats: List<FormatOption>,
+    val clientArg: String = ""
 )
 
 data class ActiveDownload(
@@ -41,6 +42,7 @@ data class ActiveDownload(
     val formatArg: String,
     val mergeExt: String,
     val isAudio: Boolean,
+    val clientArg: String = "",
     val progress: Float = 0f,
     val statusText: String = "Preparing...",
     val speedText: String = "--",

@@ -45,6 +45,7 @@ class DownloadEngineService : Service() {
         const val EXTRA_FORMAT_ARG = "format_arg"
         const val EXTRA_MERGE_EXT = "merge_ext"
         const val EXTRA_IS_AUDIO = "is_audio"
+        const val EXTRA_CLIENT_ARG = "client_arg"
 
         private const val PROCESS_ID = "kryptx_active_dl"
         private const val CHANNEL_PROGRESS = "kryptx_download_progress"
@@ -54,17 +55,56 @@ class DownloadEngineService : Service() {
 
         private val speedRegex = Regex("""at\s+([^\s]+/s)""")
         private val sizeRegex = Regex("""of\s+~?([^\s]+)""")
+        private val ytClientOrder = listOf(
+            "android_vr,android",
+            "tv,web_embedded",
+            "ios,mweb",
+            ""
+        )
 
-        suspend fun fetchFormats(url: String): FetchedVideoInfo {
-            val req = YoutubeDLRequest(url).apply {
-                addOption("-J")
-                addOption("--no-playlist")
-                addOption("--no-warnings")
-                addOption("--socket-timeout", "15")
+        suspend fun fetchFormats(context: Context, url: String): FetchedVideoInfo {
+            if (!DownloadBus.engineReady.value) {
+                YoutubeDL.getInstance().init(context)
+                DownloadBus.engineReady.value = true
             }
-            val resp = YoutubeDL.getInstance().execute(req, "kryptx_info_${System.currentTimeMillis()}")
-            val json = JSONObject(resp.out)
 
+            val isYoutube = url.contains("youtu.be", true) || url.contains("youtube.com", true)
+            val hasCookies = YoutubeCookieHelper.hasCookies(context)
+            val cookiePath = YoutubeCookieHelper.cookiesFile(context).absolutePath
+            val clientsToTry = if (isYoutube) ytClientOrder else listOf("")
+
+            var lastError: Throwable? = null
+            for (client in clientsToTry) {
+                try {
+                    val req = YoutubeDLRequest(url).apply {
+                        addOption("-J")
+                        addOption("--no-playlist")
+                        addOption("--no-warnings")
+                        addOption("--force-ipv4")
+                        addOption("--socket-timeout", "15")
+                        if (client.isNotEmpty()) {
+                            addOption("--extractor-args", "youtube:player_client=$client")
+                        }
+                        if (isYoutube && hasCookies) {
+                            addOption("--cookies", cookiePath)
+                        }
+                    }
+                    val resp = YoutubeDL.getInstance().execute(req, "kryptx_info_${System.currentTimeMillis()}")
+                    val json = JSONObject(resp.out)
+                    return parseFetchedInfo(url, json, client)
+                } catch (e: Throwable) {
+                    lastError = e
+                }
+            }
+
+            val rawMsg = lastError?.message.orEmpty()
+            if (rawMsg.contains("sign in", true) || rawMsg.contains("bot", true)) {
+                throw RuntimeException("YouTube ne sign-in maanga. Settings -> 'Update yt-dlp (Nightly)' dabao ya 'YouTube Sign-In' karo.")
+            }
+            throw lastError ?: RuntimeException("Video formats fetch nahi ho paaye")
+        }
+
+        private fun parseFetchedInfo(url: String, json: JSONObject, clientArg: String): FetchedVideoInfo {
             val title = json.optString("title").ifBlank { "Video Download" }
             val thumbnail = json.optString("thumbnail").ifBlank { null }
             val duration = json.optLong("duration", 0L)
@@ -121,7 +161,7 @@ class DownloadEngineService : Service() {
                 videoOptions.add(
                     FormatOption(
                         id = "v_$h",
-                        label = "${h}p $badge",
+                        label = "${h}p$badge",
                         badge = badge,
                         subLabel = "${mergeExt.uppercase(Locale.US)} • Original Audio • ${MediaStorageHelper.formatSize(totalEst)}",
                         formatArg = fmtExpr,
@@ -193,7 +233,8 @@ class DownloadEngineService : Service() {
                 durationSec = duration,
                 uploader = uploader,
                 videoFormats = videoOptions,
-                audioFormats = audioOptions
+                audioFormats = audioOptions,
+                clientArg = clientArg
             )
         }
     }
@@ -226,6 +267,7 @@ class DownloadEngineService : Service() {
                     formatArg = intent.getStringExtra(EXTRA_FORMAT_ARG) ?: "bestvideo+bestaudio/best",
                     mergeExt = intent.getStringExtra(EXTRA_MERGE_EXT) ?: "mp4",
                     isAudio = intent.getBooleanExtra(EXTRA_IS_AUDIO, false),
+                    clientArg = intent.getStringExtra(EXTRA_CLIENT_ARG) ?: "",
                     state = DownloadStatus.PREPARING,
                     statusText = "Starting engine..."
                 )
@@ -313,12 +355,22 @@ class DownloadEngineService : Service() {
                     .ifBlank { "KRYPTX_Video" }
 
                 val outTemplate = File(outDir, "$safeTitle [${initial.qualityLabel}].%(ext)s").absolutePath
+                val isYoutube = initial.url.contains("youtu.be", true) || initial.url.contains("youtube.com", true)
+
                 val request = YoutubeDLRequest(initial.url).apply {
                     addOption("--no-playlist")
                     addOption("--no-mtime")
                     addOption("--continue")
                     addOption("--newline")
+                    addOption("--force-ipv4")
                     addOption("-o", outTemplate)
+
+                    if (isYoutube && initial.clientArg.isNotBlank()) {
+                        addOption("--extractor-args", "youtube:player_client=${initial.clientArg}")
+                    }
+                    if (isYoutube && YoutubeCookieHelper.hasCookies(this@DownloadEngineService)) {
+                        addOption("--cookies", YoutubeCookieHelper.cookiesFile(this@DownloadEngineService).absolutePath)
+                    }
 
                     if (DownloadBus.fastMode.value) {
                         addOption("--concurrent-fragments", "8")
@@ -433,7 +485,7 @@ class DownloadEngineService : Service() {
                 } else if (!cancelRequested) {
                     val failed = (DownloadBus.activeDownload.value ?: initial).copy(
                         state = DownloadStatus.FAILED,
-                        statusText = e.message?.take(90) ?: "Download failed"
+                        statusText = e.message?.take(100) ?: "Download failed"
                     )
                     DownloadBus.activeDownload.value = failed
                     PrefsRepo.addHistory(
@@ -491,9 +543,7 @@ class DownloadEngineService : Service() {
                 file.copyTo(dest, overwrite = true)
                 MediaScannerConnection.scanFile(this, arrayOf(dest.absolutePath), arrayOf(mime), null)
             }
-        } catch (_: Throwable) {
-            // File remains playable inside appDownloadsDir
-        }
+        } catch (_: Throwable) {}
     }
 
     private fun startFg(notification: Notification) {
@@ -535,7 +585,7 @@ class DownloadEngineService : Service() {
         val details = if (dl.state == DownloadStatus.PAUSED) {
             "Paused at $pct% • Tap Resume"
         } else {
-            "$pct% • ${dl.speedText} • ${dl.sizeText} • ${dl.etaText}"
+            "$pct% •${dl.speedText} • ${dl.sizeText} •${dl.etaText}"
         }
 
         val modeTag = if (DownloadBus.fastMode.value) "Fast Mode" else "Standard"
